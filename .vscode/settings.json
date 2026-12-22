@@ -1,0 +1,14 @@
+{
+    // Select the interpreter of the `eddie_weather` conda environment (Python: Select Interpreter).
+    "python.testing.pytestEnabled": true,
+    "python.testing.unittestEnabled": false,
+    "python.testing.pytestArgs": ["tests"],
+    // Use the linters installed in the selected environment, which has the flake8 plugins CI pins.
+    "flake8.importStrategy": "fromEnvironment",
+    "pylint.importStrategy": "fromEnvironment",
+    "pylint.args": ["--rcfile=${workspaceFolder}/.pylintrc"],
+    "editor.rulers": [120],
+    "files.eol": "\n",
+    "files.insertFinalNewline": true,
+    "files.trimTrailingWhitespace": true
+}
