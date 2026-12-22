@@ -32,8 +32,9 @@ Principles:
 | eddie_floodresilience     | Rainfall IDF and design storms for a catchment; hourly gridded forcing for Wflow (precipitation, temperature, PET) | In-process     |
 | External models           | The same products, by HTTP                                                                    | Service        |
 
-eddie_weather is usually installed in the same EDDIE instance as the twins that use it. Section 7 covers how both
-delivery modes share one implementation.
+eddie_weather is often installed in the same EDDIE instance as the twins that use it, but does not need to be: it can
+be run as a stand alone service which is called by other EDDIE instances or other non-EDDIE services. Section 7 covers
+how both delivery modes share one implementation.
 
 ## 3. Request model
 
@@ -86,7 +87,8 @@ Sources register by name in a registry. A later step can open it to other packag
 | envlib `wrf-3km-nz`                       | NZ, hourly, 1980 to mid-2026 | `envlib` package, no key; OGC API-EDR      | CC-BY-4.0                     | 1     |
 | envlib station records                    | Regional councils and FENZ gauges | `envlib` package                      | CC-BY-4.0                     | 2     |
 | NetCDF collection (local or object store) | Whatever the files hold      | `xarray` over a declared set of files      | Per collection                | 2     |
-| BARRA2 (BoM)                              | R2 (12 km) Australasia incl. NZ; C2 (4 km) Australia | NCI THREDDS                | CC-BY-4.0 (to confirm)        | 3     |
+| BARRA-R2 (BoM)                            | Australasia incl. NZ, 0.11°, hourly, 1979 to ~4 months ago | NCI THREDDS (OPeNDAP), no account | CC-BY-4.0          | 3     |
+| BARRA-C2 (BoM)                            | Australia only, 0.04°, hourly, 1979 to ~4 months ago | NCI THREDDS (OPeNDAP), no account | CC-BY-4.0          | 3     |
 | ECMWF AIFS                                | Global forecasts             | ECMWF open data                            | To confirm                    | Later |
 | HIRDS                                     | NZ IDF tables                | Undocumented NIWA API                      | NIWA terms                    | Optional, for comparison |
 
@@ -103,6 +105,21 @@ envlib findings so far (checked with `envlib` 0.3.0 on 2026-12-23):
 * On Windows, reading the local catalogue cache needs `portalocker[win32]` (pywin32). Linux and Docker are
   unaffected.
 * The package is at version 0.3, so pin it, and keep all envlib calls inside the one adapter.
+
+BARRA2 findings (checked over NCI THREDDS on 2026-12-23):
+
+* **BARRA-R2** (`AUS-11`):
+  * covers latitude 58°S to 13°N and longitude 88.5°E to 207.4°E, which includes all of NZ, on a regular grid of 0.11°;
+  * files to August 2026 were present when checked.
+* **BARRA-C2** (`AUST-04`): covers latitude 45.7°S to 5°S and longitude 108°E to 160°E, so Australia only, on a
+  regular grid of 0.04°.
+* Both run from January 1979, with frequencies `1hr`, `3hr`, `day` and `fx`.
+* Variables follow CMIP names, e.g. `pr` (precipitation flux, kg m-2 s-1, hourly mean), `tas`, `evspsbl` (actual
+  evaporation) and `evspsblpot` (potential evaporation).
+* Data is in one NetCDF file per variable per month (about 850 MB for R2 hourly `pr`) at
+  `thredds.nci.org.au/thredds/{catalog,dodsC,fileServer}/ob53/output/reanalysis/<domain>/BOM/ERA5/historical/hres/<product>/v1/<freq>/<var>/latest/`.
+* OPeNDAP reads subsets anonymously, so an extract does not download whole files.
+* Licence: CC-BY-4.0 (`ob53/BARRA2/license.txt`). Cite https://doi.org/10.25914/1x6g-2v48.
 
 ### 4.3 Choosing a source
 
@@ -154,8 +171,9 @@ available to anyone through the same catalogue. eddie_weather supports this in t
 
   For NZ, the default input is `wrf-3km-nz` (46 years, hourly). Gauge records from envlib validate the WRF extremes,
   and HIRDS can be compared where it is available.
-* **Climate change adjustment:** IDF depths are scaled for a chosen warming level or scenario. The method is an open
-  question (section 10).
+* **Climate change adjustment:** IDF depths are adjusted for a chosen warming level or scenario. The method is
+  pluggable, so several can sit side by side. Temperature scaling per degree of warming (as HIRDS v4 does) is the
+  first. Each result records which method produced it.
 * **Design storms (hyetographs):** alternating block and Chicago methods, moved from eddie_floodresilience. They take
   any IDF source as input, and give storm length, time to peak and time step.
 
@@ -188,6 +206,8 @@ storm = ew.design_storm(curves, return_period=100, duration="48h", time_to_peak=
 * PyWPS processes at `/wps`: `weather.fetch`, `weather.idf` and `weather.design_storm`. These match how twins'
   front ends already call EDDIE, and they get the core's result cache.
 * Every response carries the attribution of the data it contains.
+* Access control and quotas are a pluggable layer in front of these routes, and are off by default. A deployment that
+  serves other teams turns them on. Section 10 explains why.
 
 A later option is to follow OGC API-EDR query conventions (position, area, cube). envlib uses them, so external
 callers would see one style.
@@ -217,14 +237,28 @@ callers would see one style.
 4. **BARRA2:** then the Wflow forcing migration.
 5. **Forecast sources (AIFS),** the publishing helper, and the EDR-style API.
 
-## 10. Open questions
+## 10. Decisions and open questions
 
-1. **envlib evapotranspiration:** is `wrf-3km-nz` evapotranspiration potential or actual? Wflow needs potential.
-2. **envlib publishing:** is the local WRF output already going onto envlib? Who runs envlib's ingest, and can this
-   project publish to it?
-3. **envlib terms:** does the website's registration (agree to each dataset's licence) apply to automated access
-   through the package or API? Are there rate limits?
-4. **BARRA2:** confirm R2's NZ coverage, licence and NCI access route.
-5. **IDF climate change method:** use temperature scaling of depths per degree of warming (as HIRDS v4 does), or
-   another method?
-6. **External service:** will it need authentication or quotas when exposed outside the instance?
+Decided (December 2026):
+
+1. **Evapotranspiration:** potential and actual evapotranspiration are both needed, for different purposes. The
+   vocabulary keeps them as separate variables (`potential_evapotranspiration` and `evapotranspiration`), and sources
+   declare which they provide.
+2. **envlib terms:** envlib is open and suits our purpose.
+3. **BARRA2:** BARRA-R2 covers NZ and BARRA-C2 does not. Both are CC-BY-4.0, with anonymous OPeNDAP access
+   (section 4.2).
+4. **IDF climate change adjustment:** this is a pluggable choice, and several methods will be brought in. Temperature
+   scaling of depths per degree of warming (as HIRDS v4 does) is the first.
+5. **Service operation:**
+   * We will not run a fully open public service.
+   * The service exists to support our own downstream services, with quotas.
+   * Other groups can install this repository and run their own service.
+   * So access control and quotas are pluggable and off by default.
+
+Open:
+
+1. **envlib publishing of our WRF output:** not started yet. It needs coordinating with the envlib team, and we will
+   come back to it.
+2. **envlib rate limits:** unknown, though reported to be much improved. Ask the envlib team, or measure them in
+   milestone 2.
+3. **Quotas for our own deployment:** who gets them, and what limits apply.
