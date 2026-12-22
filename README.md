@@ -12,6 +12,8 @@ This repository is the `eddie_weather` plugin package for EDDIE version 5. The E
 submodule, owns the Flask backend, the `/wps` service and the Celery worker, and loads this package as a plugin through
 the `eddie.plugins` entry point in `pyproject.toml`.
 
+See the [design note](docs/design.md) for the planned sources, request model, caching and interfaces.
+
 ## How the plugin plugs in
 
 The core looks for these optional contributions in `src/eddie_weather/`, as an attribute of the package or a submodule
