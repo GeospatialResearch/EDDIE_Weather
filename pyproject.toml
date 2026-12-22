@@ -1,0 +1,42 @@
+[build-system]
+requires = [
+    "setuptools>=61.0.0",
+    "wheel"
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eddie_weather"
+version = "0.0.1"
+description = "An EDDIE module providing weather data on demand to digital twins."
+readme = "README.md"
+authors = [{ name = "Matthew Wilson", email = "matthew.wilson@canterbury.ac.nz" }]
+license = { file = "LICENSE" }
+keywords = ["EDDIE", "Digital Twin", "Geospatial", "Weather"]
+dependencies = [
+    "celery",
+    "flask",
+    "netCDF4",
+    "pandas",
+    "pywps",
+    "xarray",
+]
+requires-python = ">=3.11"
+
+[project.entry-points."eddie.plugins"]
+weather = "eddie_weather"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["eddie_weather*"]
+
+[project.optional-dependencies]
+dev = ["python-dotenv", "pip-tools", "pytest"]
+
+[project.urls]
+Homepage = "https://github.com/GeospatialResearch/EDDIE_Weather"
+EDDIE = "https://github.com/GeospatialResearch/Digital-Twins"
+
+[tool.pytest.ini_options]
+# Import the plugin from src/ without installing it first
+pythonpath = ["src"]

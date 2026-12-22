@@ -1,0 +1,110 @@
+# Copyright © 2026 Geospatial Research Institute Toi Hangarau
+# LICENSE: https://github.com/GeospatialResearch/EDDIE_Weather/blob/main/LICENSE
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Main Dockerfile for setting up the backend and celery_worker services defined in docker-compose.yml.
+# Follows the EDDIE core's src/Dockerfile, adding this plugin.
+
+FROM continuumio/miniconda3:26.1.1 AS build
+# Miniconda layer for building conda environment
+WORKDIR /app
+
+# Install mamba for faster conda solves
+RUN conda install -c conda-forge mamba
+
+# Create Conda environment
+COPY environment.yml .
+RUN mamba env create -f environment.yml
+
+# Make RUN commands use the new environment:
+SHELL ["conda", "run", "-n", "eddie_weather", "/bin/bash", "-c"]
+COPY lib/ lib
+# lib/eddie versions itself from git tags, and its .git is not copied in
+ENV SETUPTOOLS_SCM_PRETEND_VERSION_FOR_EDDIE=5.0.0rc1
+RUN pip install --no-deps lib/eddie
+
+RUN <<EOF
+    # Export conda environment
+    echo "Packaging conda environment - eddie_weather"
+    # Pack conda environment to be shared to runtime image
+    # Pack current conda environment to temporary tarball
+    conda-pack --ignore-missing-files -n eddie_weather -o /tmp/env.tar
+    mkdir /venv
+    cd /venv
+    # Extract tarball to /venv
+    tar xf /tmp/env.tar
+    rm /tmp/env.tar
+    # Cleanup prefixes and create activation scripts
+    /venv/bin/conda-unpack
+EOF
+
+FROM ubuntu:22.04 AS runtime
+# Runtime stage for running the digital twin. Reduces image size significantly if we use a multi-stage build
+SHELL ["/bin/bash", "-ec"]
+ARG DEBIAN_FRONTEND=noninteractive
+WORKDIR /app
+
+# Install health-checker tool that allows us to run commands when checking root endpoint to check if service is available
+ADD --chmod=555 https://github.com/gruntwork-io/health-checker/releases/download/v0.0.8/health-checker_linux_amd64 \
+ /usr/local/bin/health-checker
+
+RUN <<EOF
+    # Install dependencies
+    apt-get update
+    apt-get install -y --no-install-recommends \
+      acl \
+      curl \
+      gettext-base
+    # Cleanup image and remove junk
+    rm -fr /var/lib/apt/lists/*
+
+    # Create unprivileged user to run the services
+    addgroup --system nonroot
+    adduser --system --group nonroot
+
+    # Create stored data dir inside image, in case it does not get mounted (such as when deploying on AWS)
+    mkdir /stored_data
+    # Allow permissions for nonroot user
+    setfacl -R -d -m u:nonroot:rwx /stored_data
+    setfacl -R -m u:nonroot:rwx /stored_data
+    # Create geoserver shared directory
+    mkdir /stored_data/geoserver
+
+    # Create PyWPS required logging and output directories
+    for NEW_DIRECTORY in "outputs" "workdir" "logs"
+    do
+        mkdir "$NEW_DIRECTORY"
+        setfacl -R -d -m u:nonroot:rwx "$NEW_DIRECTORY"
+        setfacl -R -m u:nonroot:rwx "$NEW_DIRECTORY"
+    done
+    # chown the nonroot-written dirs, as setfacl alone is not enough: some storage drivers
+    # (Docker Desktop on WSL2) drop ACLs on image export.
+    chown -R nonroot outputs workdir logs
+EOF
+
+# Copy python virtual environment from build layer
+COPY --chown=root:root --chmod=555 --from=build /venv /venv
+
+# Install this plugin so the core finds it through its "eddie.plugins" entry point.
+# Here, not in the build stage, so a code change doesn't repack the whole environment.
+COPY pyproject.toml README.md LICENSE ./
+COPY src/eddie_weather src/eddie_weather/
+RUN /venv/bin/python -m pip install --no-deps --no-cache-dir .
+
+# The core ships the entrypoints and the PyWPS config that the backend entrypoint fills in
+COPY --chown=root:root --chmod=555 lib/eddie/src/backend_entrypoint.sh lib/eddie/src/celery_worker_entrypoint.sh src/
+COPY --chown=nonroot:nonroot --chmod=644 lib/eddie/src/pywps.cfg src/
+
+USER nonroot

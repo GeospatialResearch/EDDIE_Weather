@@ -1,0 +1,126 @@
+# Copyright © 2026 Geospatial Research Institute Toi Hangarau
+# LICENSE: https://github.com/GeospatialResearch/EDDIE_Weather/blob/main/LICENSE
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Defines services, their images, and interactions between services.
+# A standalone EDDIE instance running only this plugin, for development and as a weather data service.
+# No Terria front end: downstream twins and applications call the backend's API and WPS directly.
+
+volumes:
+  weather_postgres_db_vol:
+  weather_stored_data:
+  weather_geoserver_data:
+
+services:
+  db_postgres:
+    # Database to store all vector data, states, and links to raster data.
+    image: postgis/postgis:16-3.4
+    restart: always
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      - weather_postgres_db_vol:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U $POSTGRES_USER -d $POSTGRES_DB
+
+  backend:
+    # Handles web requests (Flask API and /wps), facilitates database interactions
+    build:
+      context: .
+      dockerfile: docker/eddie.Dockerfile
+    entrypoint: ["src/backend_entrypoint.sh"]
+    env_file:
+      - .env
+      - api_keys.env
+      - .env.docker-override
+    volumes:
+      - weather_stored_data:/stored_data
+    healthcheck:
+      test: curl --fail -s http://localhost:5000/ || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "${BACKEND_PORT}:5000"
+    depends_on:
+      - db_postgres
+      - message_broker
+      - geoserver
+
+  celery_worker:
+    # Performs tasks such as fetching and processing weather data asynchronously on behalf of backend
+    build:
+      context: .
+      dockerfile: docker/eddie.Dockerfile
+    entrypoint: ["src/celery_worker_entrypoint.sh"]
+    restart: always
+    env_file:
+      - .env
+      - api_keys.env
+      - .env.docker-override
+    volumes:
+      # Bind host data directories to container, allowing different instances to share data sources.
+      - weather_stored_data:/stored_data
+      - weather_geoserver_data:/stored_data/geoserver
+    ports:
+      - "5001:5001"
+    healthcheck:
+      test: curl --fail -s http://localhost:5001/ || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      - db_postgres
+      - message_broker
+      - geoserver
+
+  geoserver:
+    # Serves geospatial web data through interactions with files and database
+    build:
+      context: lib/eddie
+      dockerfile: geoserver.Dockerfile
+    volumes:
+      - weather_geoserver_data:/opt/geoserver_data
+    depends_on:
+      - db_postgres
+    environment:
+      - SKIP_DEMO_DATA=true
+      - CORS_ENABLED=true
+      - ROOT_WEBAPP_REDIRECT=true
+      - GEOSERVER_ADMIN_USER=$GEOSERVER_ADMIN_NAME
+      - GEOSERVER_ADMIN_PASSWORD=$GEOSERVER_ADMIN_PASSWORD
+      - JAVA_TOOL_OPTIONS=-XX:-UseBASE64Intrinsics
+    ports:
+      - "${GEOSERVER_PORT}:8080"
+    restart: always
+    healthcheck:
+      test: curl --fail -s http://localhost:8080/geoserver || exit 1
+      timeout: 5s
+      retries: 10
+
+  message_broker:
+    # Communicates between backend and workers to assign tasks and store state
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: redis-cli ping | grep PONG
+      timeout: 1s
+      retries: 10
+    restart: always

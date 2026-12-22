@@ -1,0 +1,3 @@
+[submodule "lib/eddie"]
+	path = lib/eddie
+	url = https://github.com/GeospatialResearch/Digital-Twins.git
