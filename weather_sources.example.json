@@ -1,0 +1,24 @@
+{
+  "preference": ["local-model"],
+  "sources": [
+    {
+      "type": "netcdf_collection",
+      "id": "local-model",
+      "title": "Hourly model output held locally (example)",
+      "paths": "D:/EDDIE_Weather_data/model_output/*.nc",
+      "frequency": "1h",
+      "time_label": "start",
+      "license": "CC-BY-4.0",
+      "attribution": "Name the model, run and producer here, as the licence requires.",
+      "redistribution": true,
+      "cache": false,
+      "lat": "lat",
+      "lon": "lon",
+      "time": "time",
+      "variables": {
+        "precipitation": {"name": "pr", "scale": 3600},
+        "temperature": {"name": "tas", "offset": -273.15}
+      }
+    }
+  ]
+}

@@ -15,10 +15,12 @@ license = { file = "LICENSE" }
 keywords = ["EDDIE", "Digital Twin", "Geospatial", "Weather"]
 dependencies = [
     "celery",
+    "dask",
     "flask",
     "netCDF4",
     "pandas",
     "pywps",
+    "shapely",
     "xarray",
 ]
 requires-python = ">=3.11"

@@ -26,6 +26,33 @@ of that name:
 | `tasks`      | `tasks.py`     | Imports it so its tasks register with the core's Celery app (`eddie.tasks.app`).    |
 | `catalog`    | `catalog.py`   | Adds the `catalog()` groups to the Terria catalogue served by the backend.          |
 
+## Using it
+
+Sources are declared in a JSON file named by `WEATHER_SOURCES_FILE`; see
+[weather_sources.example.json](weather_sources.example.json). Requests ask for variables from the
+[vocabulary](src/eddie_weather/variables.py), a place (WGS84) and a period `[start, end)` in UTC.
+
+From a twin in the same instance:
+
+```python
+import eddie_weather as ew
+
+# The nearest cell to a point, hourly; or every cell over a box, as daily totals and means
+series = ew.get(["precipitation", "temperature"], (172.6, -43.5), "2021-07-01", "2021-08-01")
+daily = ew.get("precipitation", (172.0, -44.0, 173.0, -43.0), "2021-07-01", "2021-08-01", frequency="1D")
+```
+
+Every dataset returned carries its source's `license` and `attribution` in its attributes.
+
+From outside the instance:
+
+| Endpoint                                   | What it does                                                            |
+|--------------------------------------------|-------------------------------------------------------------------------|
+| `GET /weather/sources`                     | Lists the sources, with their variables, extent, period and licence.   |
+| `GET /weather/data?variables=…&lon=…&lat=…&start=…&end=…` | Returns a small extract: CSV for points, NetCDF for an area (`bbox=` or `where=` WKT). |
+| `POST /weather/requests`                   | Runs a large request in the worker; follow `status_url`, then fetch the result. |
+| `/wps` process `weather.fetch`             | The same, as a WPS process returning NetCDF.                            |
+
 ## Running the tests and linters locally
 
 1. Clone this repository with its submodule:

@@ -47,6 +47,7 @@ dependencies:
   - scrapy==2.11.1
   - sqlalchemy==2.0.48
   # EDDIE Weather: gridded weather data
+  - dask-core==2026.8.0  # lazy multi-file reads (xarray.open_mfdataset); same pin as eddie_antarctica
   - netCDF4
   - xarray
   - pip:

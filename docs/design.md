@@ -146,14 +146,18 @@ available to anyone through the same catalogue. eddie_weather supports this in t
 
 ## 5. Caching and storage
 
-* **Raw extracts** are written as NetCDF under `WEATHER_DATA_DIR/<source>/<dataset_version>/`, split into whole
+* **Raw extracts** are written as NetCDF under `WEATHER_DATA_DIR/cache/<source>/<dataset_version>/`, split into whole
   months of time. A request reads the months it needs and fetches only those that are missing. Two overlapping
   requests therefore share files, and a long series is built once.
-* **The cache index** is a PostGIS table (`weather_cache`) with: source, dataset version, variables, bbox geometry,
-  month, file path, retrieved time and licence. It answers "do we already hold this?" without listing directories.
+* **The cache index** is, for now, the file path itself: `<root>/<source>/<version>/<key>/<YYYY-MM>.nc`, where the
+  key is a hash of the variables and the snapped geometry, with a `manifest.json` in each key directory. Only
+  complete months are stored, and every file is written atomically. A PostGIS table (`weather_cache`: source,
+  dataset version, variables, bbox geometry, month, file path, retrieved time and licence) will come later. It would
+  let a smaller area reuse a larger cached extract and answer "do we already hold this?" without listing directories.
 * **Spatial extent:** each source rounds a bbox out to its own grid before caching, so small shifts in a catchment
   reuse the same extract.
-* **Core's WPS result cache:** raw extract processes opt in to spatial containment reuse
+* **Core's WPS result cache:** milestone 1 does not use it. Raw extracts rely on the module's own monthly cache,
+  which also serves in-process callers. Raw extract processes may later opt in to spatial containment reuse
   (`supports_spatial_containment = True`), because a subset of a larger extract is exactly the smaller extract.
   Derived products (areal means, IDF fits, design storms) do not opt in, because their results depend on the whole
   area.
@@ -186,10 +190,12 @@ One Python implementation sits under three thin layers.
 ```python
 import eddie_weather as ew
 
-forcing = ew.get(["precipitation", "temperature"], where=catchment, start="2021-07-01", end="2021-07-31")
+forcing = ew.get(["precipitation", "temperature"], where=catchment, start="2021-07-01", end="2021-08-01")
 curves = ew.idf(where=catchment, durations=["1h", "6h", "24h"], return_periods=[10, 100])
 storm = ew.design_storm(curves, return_period=100, duration="48h", time_to_peak="24h", step="10min")
 ```
+
+Periods are half-open: `end` is the first moment not included, so the example above covers all of July.
 
 **Celery tasks:**
 
@@ -202,9 +208,10 @@ storm = ew.design_storm(curves, return_period=100, duration="48h", time_to_peak=
 * REST routes from the blueprint:
   * `GET /weather/sources` and `GET /weather/sources/<id>`, which describe each source;
   * `GET /weather/data`, which returns a small extract as CSV (points) or NetCDF (grids);
-  * `POST /weather/requests`, which accepts a large request and returns a job id to poll.
+  * `POST /weather/requests`, which accepts a large request and returns a job id to poll at
+    `GET /weather/requests/<id>`, with the file at `GET /weather/requests/<id>/result`.
 * PyWPS processes at `/wps`: `weather.fetch`, `weather.idf` and `weather.design_storm`. These match how twins'
-  front ends already call EDDIE, and they get the core's result cache.
+  front ends already call EDDIE, and they can use the core's result cache (section 5).
 * Every response carries the attribution of the data it contains.
 * Access control and quotas are a pluggable layer in front of these routes, and are off by default. A deployment that
   serves other teams turns them on. Section 10 explains why.
@@ -230,8 +237,12 @@ callers would see one style.
 
 ## 9. Milestones
 
-1. **Core:** request model, source registry, cache, Python `get`, and the REST and WPS fetch. Built with a NetCDF
-   collection source, which is testable offline with small fixtures.
+1. **Core (done, December 2026):** request model, source registry, cache, Python `get`, and the REST and WPS fetch.
+   Built with a NetCDF collection source, which is testable offline with small fixtures. Deferred from it:
+   * the PostGIS cache index (section 5);
+   * projected grids in the NetCDF collection source, such as the WRF Lambert grid (regular lat/lon only for now);
+   * Docker wiring for the sources file (`WEATHER_SOURCES_FILE`) and the data mounts it points at;
+   * the access control and quota layer.
 2. **ERA5 and envlib sources:** migrate eddie_antarctica.
 3. **IDF, areal statistics and design storms:** migrate the eddie_floodresilience rainfall pipeline.
 4. **BARRA2:** then the Wflow forcing migration.

@@ -23,4 +23,8 @@ from typing import List
 
 from pywps import Process
 
-processes: List[Process] = []
+from eddie_weather.fetch_process import FetchProcess
+
+processes: List[Process] = [
+    FetchProcess(),
+]

@@ -17,9 +17,20 @@
 """
 EDDIE Weather: an EDDIE plugin providing weather data on demand to digital twins.
 
+Twins in the same instance call ``eddie_weather.get``; other callers use the service (see ``blueprint`` and
+``processes``).
+
 The EDDIE core finds this package through the ``eddie.plugins`` entry point in pyproject.toml, then loads each
 optional contribution it finds here: ``blueprint`` (Flask routes), ``processes`` (PyWPS processes, served at ``/wps``
 as ``weather.<identifier>``), ``tasks`` (Celery tasks) and ``catalog`` (Terria catalog groups).
 """
 
+from eddie_weather.api import fetch, get
+from eddie_weather.errors import NoSourceError, RequestError, WeatherDataError
+from eddie_weather.request import WeatherRequest
+from eddie_weather.variables import VARIABLES
+
 __version__ = "0.0.1"
+
+__all__ = ["VARIABLES", "NoSourceError", "RequestError", "WeatherDataError", "WeatherRequest", "__version__", "fetch",
+           "get"]
