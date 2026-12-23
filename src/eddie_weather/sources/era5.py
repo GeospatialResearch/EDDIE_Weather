@@ -38,9 +38,10 @@ import zipfile
 
 import numpy as np
 import pandas as pd
+import requests
 import xarray as xr
 
-from eddie_weather.errors import RequestError
+from eddie_weather.errors import RequestError, SourceUnavailableError
 from eddie_weather.request import WeatherRequest
 from eddie_weather.sources.base import BaseSource, CollectionVariable, SourceInfo, to_vocabulary
 from eddie_weather.sources.grid import overlapping, select_cells, snap_to_cells
@@ -142,7 +143,7 @@ class Era5Source(BaseSource):  # pylint: disable=too-many-instance-attributes
 
     def __init__(self, id: str = "era5", *,  # pylint: disable=redefined-builtin
                  variables: Optional[Sequence[str]] = None, latency_days: float = 6, final_lag_days: float = 92,
-                 client_factory: Optional[ClientFactory] = None,
+                 retries: int = 5, client_factory: Optional[ClientFactory] = None,
                  now: Optional[Callable[[], pd.Timestamp]] = None) -> None:
         """
         Declare the source. Nothing is requested until data is fetched.
@@ -157,6 +158,9 @@ class Era5Source(BaseSource):  # pylint: disable=too-many-instance-attributes
             How far behind real time ERA5T is published. ECMWF publishes about five days behind; one day is added.
         final_lag_days : float
             How far behind real time ERA5T is replaced by final ERA5 (about two to three months).
+        retries : int
+            How often ``cdsapi`` retries a failed connection, a minute apart, before the source reports itself
+            unavailable. ``cdsapi``'s own default, 500 tries two minutes apart, would hold a worker for most of a day.
         client_factory : Optional[ClientFactory]
             Builds a CDS client with a ``retrieve(dataset, request, target)`` method. None uses ``cdsapi.Client``.
         now : Optional[Callable[[], pd.Timestamp]]
@@ -175,7 +179,7 @@ class Era5Source(BaseSource):  # pylint: disable=too-many-instance-attributes
         self._variables = {name: ERA5_VARIABLES[name] for name in offered}
         self._latency = pd.Timedelta(days=latency_days)
         self._final_lag = pd.Timedelta(days=final_lag_days)
-        self._client_factory = client_factory or _cdsapi_client
+        self._client_factory = client_factory or (lambda: _cdsapi_client(retries))
         self._now = now or (lambda: pd.Timestamp.now(tz="UTC").tz_localize(None))
 
     @property
@@ -247,37 +251,51 @@ class Era5Source(BaseSource):  # pylint: disable=too-many-instance-attributes
         mapping = {name: CollectionVariable(spec.short_name, spec.scale, spec.offset) for name, spec in specs.items()}
         return to_vocabulary(data, request.variables, mapping, info)
 
-    def _download(self, requests: Sequence[Dict[str, Any]]) -> List[xr.Dataset]:
+    def _download(self, bodies: Sequence[Dict[str, Any]]) -> List[xr.Dataset]:
         """
         Run CDS requests and open what they return.
 
         Parameters
         ----------
-        requests : Sequence[Dict[str, Any]]
+        bodies : Sequence[Dict[str, Any]]
             CDS request bodies for ``reanalysis-era5-single-levels``.
 
         Returns
         -------
         List[xr.Dataset]
             Every NetCDF returned, loaded, with ``time``, ``lat`` and ``lon`` coordinates.
+
+        Raises
+        ------
+        SourceUnavailableError
+            If CDS cannot be reached, or its download host cannot, once the client has given up retrying.
         """
         client = self._client_factory()
         pieces = []
         with tempfile.TemporaryDirectory(prefix="era5-") as folder:
-            for number, body in enumerate(requests):
+            for number, body in enumerate(bodies):
                 target = pathlib.Path(folder) / f"request-{number}.nc"
                 log.info("Requesting ERA5 %s-%s days %s..%s, %d variable(s)", body["year"][0], body["month"][0],
                          body["day"][0], body["day"][-1], len(body["variable"]))
-                client.retrieve(CDS_DATASET, body, str(target))
+                try:
+                    client.retrieve(CDS_DATASET, body, str(target))
+                except (requests.ConnectionError, requests.Timeout) as error:
+                    raise SourceUnavailableError(f"ERA5 source {self._id!r} cannot reach CDS: {error}") from error
                 for path in _netcdf_files(target):
                     with xr.open_dataset(path) as dataset:
                         pieces.append(normalise(dataset).load())
         return pieces
 
 
-def _cdsapi_client() -> CdsClient:
+def _cdsapi_client(retries: int) -> CdsClient:
     """
-    Build a CDS client from the environment or ``~/.cdsapirc``.
+    Build a CDS client from the environment (``CDSAPI_URL``, ``CDSAPI_KEY``) or ``~/.cdsapirc``.
+
+    Parameters
+    ----------
+    retries : int
+        How often to retry a failed connection, a minute apart. The same minute caps the wait between polls of a
+        queued request.
 
     Returns
     -------
@@ -285,7 +303,7 @@ def _cdsapi_client() -> CdsClient:
         A ``cdsapi.Client``.
     """
     import cdsapi  # pylint: disable=import-outside-toplevel  # optional until ERA5 is used
-    return cdsapi.Client(quiet=True, progress=False)
+    return cdsapi.Client(quiet=True, progress=False, retry_max=retries, sleep_max=60)
 
 
 def cds_area(request: WeatherRequest) -> List[float]:
@@ -344,13 +362,13 @@ def cds_requests(specs: Mapping[str, Era5Variable], start: pd.Timestamp, end: pd
     by_month: Dict[Tuple[int, int], List[int]] = {}
     for day in days:
         by_month.setdefault((day.year, day.month), []).append(day.day)
-    requests = [_request_body([spec.cds_name for spec in specs.values()], year, month, month_days, hours, area)
-                for (year, month), month_days in by_month.items()]
+    bodies = [_request_body([spec.cds_name for spec in specs.values()], year, month, month_days, hours, area)
+              for (year, month), month_days in by_month.items()]
     accumulated = [spec.cds_name for spec in specs.values() if spec.accumulated]
     covered: Set[pd.Timestamp] = {day + pd.Timedelta(hours=hour) for day in days for hour in range(24)}
     if accumulated and end not in covered:
-        requests.append(_request_body(accumulated, end.year, end.month, [end.day], [f"{end.hour:02d}:00"], area))
-    return requests
+        bodies.append(_request_body(accumulated, end.year, end.month, [end.day], [f"{end.hour:02d}:00"], area))
+    return bodies
 
 
 def _request_body(variables: Sequence[str], year: int, month: int, days: Sequence[int], hours: Sequence[str],

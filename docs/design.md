@@ -96,7 +96,8 @@ envlib findings so far (checked with `envlib` 0.3.0 on 2026-12-23):
 
 * The public catalogue needs no account or key. 70 datasets intersect NZ, all CC-BY-4.0, each with its own
   attribution text.
-* `wrf-3km-nz` is a UC WRF v4.7.1 hindcast forced by ERA5: hourly, 534 × 315 cells on a Lambert conformal grid.
+* `wrf-3km-nz` is our own UC WRF v4.7.1 hindcast forced by ERA5, the one also held locally: hourly, 534 × 315 cells on
+  a Lambert conformal grid.
   Variables: precipitation, temperature, humidity, wind, pressure, radiation, snow, soil moisture,
   evapotranspiration and terrain.
 * Data is stored as cfdb files on object storage and read lazily in chunks, so a point or catchment extract only
@@ -105,7 +106,10 @@ envlib findings so far (checked with `envlib` 0.3.0 on 2026-12-23):
   the EDDIE core pins numpy 1.26 (through pyarrow, rasterio and geopandas), so they cannot share an environment. The
   OGC API-EDR at `https://api.envlib.xyz` serves the same data: one collection per variable and product version,
   position queries (CSV) for points, and cube queries (CoverageJSON on the native grid) for areas. This also avoids
-  the Windows `portalocker[win32]` dependency and the pre-1.0 package API.
+  the Windows `portalocker[win32]` dependency and the pre-1.0 package API. The numpy 1.26 ceiling comes from the
+  pinned pyarrow 14, rasterio 1.3, GDAL 3.7 and fiona, not from EDDIE code: the eddie_floodresilience v5 port branch
+  has moved to versions that support numpy 2, and the core and this plugin pass their tests on them. Once the core
+  follows, the package becomes an option again.
 * The adapter reads the grid's axes and CRS from the product's time-invariant `altitude` collection, and maps an area
   to the cells whose polygons it overlaps in the grid's own projection, so a Lambert grid needs no regridding.
 * Published service limits (`GET /`, checked 2026-12-23): at most 2,000,000 values and 100 MB decoded per request, a
@@ -142,13 +146,13 @@ sources together. If no source covers the request, the call fails and the error 
 
 ### 4.4 Hosting NetCDF model output
 
-Our own model output (WRF runs, and BARRA files we hold locally) should be published to envlib. That makes it
-available to anyone through the same catalogue. eddie_weather supports this in two ways:
+Our own model output should be published to envlib. That makes it available to anyone through the same catalogue. Our
+WRF hindcast already is, as `wrf-3km-nz`; future runs follow the same route. eddie_weather supports this in two ways:
 
 1. **NetCDF collection source.** This reads a declared set of NetCDF files, on disk or in S3-compatible storage. It
    opens them lazily (`xarray.open_mfdataset` with dask, or Kerchunk/VirtualiZarr references for large collections),
    so extracts do not read whole files. It describes the files with the same `SourceInfo` as any other source.
-   Before publication, this is how twins use local WRF and BARRA output.
+   Before publication, this is how twins use local model output, such as new WRF runs or the BARRA files we hold.
 2. **Publishing helper (later).** This uses envlib's own publishing tools to push a collection to envlib once its
    owners agree. Then the twin's preference list switches from the collection to `envlib:<product>`, with no code
    change.
@@ -256,7 +260,8 @@ not edited from this one; each switches over only after that testing, as its tea
 * Move the HIRDS fetch, parse and store code, the Thiessen polygons and the hyetographs here. The plugin keeps only
   the step that writes BG-Flood inputs (`rainfall_model_input`).
 * Replace `FORCING_PATH` (local BARRA and WRF files) with an `ew.get` call that writes the HydroMT forcing file. This
-  starts from a NetCDF collection source over the same files, then switches to envlib once they are published.
+  reads the WRF hindcast from envlib (`envlib:wrf-3km-nz`), which is already published, and the local BARRA files
+  through a NetCDF collection source until BARRA2 is read from NCI (milestone 4).
 
 ## 9. Milestones
 
@@ -293,12 +298,13 @@ Decided (December 2026):
    * The service exists to support our own downstream services, with quotas.
    * Other groups can install this repository and run their own service.
    * So access control and quotas are pluggable and off by default.
-6. **envlib rate limits:** published by the API (section 4.2). Our deployment's quotas must sit within them, since
+6. **Our WRF output on envlib:** `wrf-3km-nz` (owner `uc`, 1980 to June 2026) is the WRF hindcast we hold locally,
+   already published. The flood resilience twin reads it from envlib; the local files need no NetCDF collection source
+   beyond testing.
+7. **envlib rate limits:** published by the API (section 4.2). Our deployment's quotas must sit within them, since
    all its envlib traffic shares one client's quota.
 
 Open:
 
-1. **envlib publishing of our WRF output:** it needs coordinating with the envlib team. `wrf-3km-nz` (owner `uc`,
-   1980 to June 2026) may already be the hindcast we hold locally; confirm before publishing anything.
-2. **Quotas for our own deployment:** who gets them, and what limits apply.
-3. **eddie_antarctica's precipitation day:** keep 23:00 to 23:00 UTC, or move to 00:00 to 24:00 (section 8).
+1. **Quotas for our own deployment:** who gets them, and what limits apply.
+2. **eddie_antarctica's precipitation day:** keep 23:00 to 23:00 UTC, or move to 00:00 to 24:00 (section 8).

@@ -23,10 +23,11 @@ import zipfile
 import numpy as np
 import pandas as pd
 import pytest
+import requests
 import xarray as xr
 
 import eddie_weather as ew
-from eddie_weather.errors import RequestError
+from eddie_weather.errors import RequestError, SourceUnavailableError
 from eddie_weather.request import WeatherRequest
 from eddie_weather.sources import Era5Source, SourceRegistry, load_sources_file
 from eddie_weather.sources.era5 import CDS_DATASET, ERA5_VARIABLES, GRID_LAT, GRID_LON, cds_area, cds_requests
@@ -230,6 +231,38 @@ def test_provisional_months_are_cached_then_replaced_once_final(cds: FakeCds, tm
 
     ew.get("temperature", registry=late, **arguments)
     assert len(cds.requests) == 2 and [path.name for path in tmp_path.rglob("*.nc")] == ["2021-03.nc"]
+
+
+def test_an_unreachable_cds_makes_the_source_unavailable() -> None:
+    """A connection the client has given up on becomes ``SourceUnavailableError`` (503 from the service)."""
+    class Unreachable:  # pylint: disable=too-few-public-methods
+        """A client whose download host cannot be resolved."""
+
+        def retrieve(self, name: str, request: Dict[str, Any], target: str) -> None:
+            """
+            Fail as ``cdsapi`` does once its retries run out.
+
+            Parameters
+            ----------
+            name : str
+                The dataset.
+            request : Dict[str, Any]
+                The request body.
+            target : str
+                Where to write.
+
+            Raises
+            ------
+            requests.ConnectionError
+                Always.
+            """
+            raise requests.ConnectionError(f"Failed to resolve the download host for {name}")
+
+    source = Era5Source(client_factory=Unreachable, now=lambda: NOW)
+    request = WeatherRequest.create("temperature", (172.6, -43.5), "2021-03-05", "2021-03-06")
+
+    with pytest.raises(SourceUnavailableError, match="cannot reach CDS"):
+        source.fetch(request)
 
 
 def test_only_known_variables_can_be_offered() -> None:
