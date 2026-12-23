@@ -20,11 +20,13 @@ The source registry: every source this instance can answer from, and how a reque
 A deployment declares its sources in a JSON file named by ``WEATHER_SOURCES_FILE``::
 
     {
-      "preference": ["local-wrf", "era5"],
+      "preference": ["envlib:wrf-3km-nz", "local-wrf", "era5"],
       "sources": [
+        {"type": "envlib", "id": "envlib:wrf-3km-nz", "product_code": "wrf-3km-nz"},
         {"type": "netcdf_collection", "id": "local-wrf", "paths": "/data/wrf/*.nc", "frequency": "1h",
          "title": "...", "license": "CC-BY-4.0", "attribution": "...",
-         "variables": {"precipitation": "rain", "temperature": {"name": "t2", "offset": -273.15}}}
+         "variables": {"precipitation": "rain", "temperature": {"name": "t2", "offset": -273.15}}},
+        {"type": "era5", "id": "era5"}
       ]
     }
 
@@ -38,17 +40,21 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Seque
 
 from eddie_weather.errors import NoSourceError, RequestError, UnknownSourceError
 from eddie_weather.request import WeatherRequest
-from eddie_weather.sources.base import BaseSource, SourceInfo, WeatherSource
-from eddie_weather.sources.netcdf_collection import CollectionVariable, NetcdfCollection, load_collection
+from eddie_weather.sources.base import BaseSource, CollectionVariable, SourceInfo, WeatherSource
+from eddie_weather.sources.envlib import EnvlibSource, load_envlib
+from eddie_weather.sources.era5 import Era5Source, load_era5
+from eddie_weather.sources.netcdf_collection import NetcdfCollection, load_collection
 
-__all__ = ["BaseSource", "CollectionVariable", "NetcdfCollection", "SourceInfo", "SourceRegistry", "WeatherSource",
-           "default_registry", "load_sources_file"]
+__all__ = ["BaseSource", "CollectionVariable", "EnvlibSource", "Era5Source", "NetcdfCollection", "SourceInfo",
+           "SourceRegistry", "WeatherSource", "default_registry", "load_sources_file"]
 
 log = logging.getLogger(__name__)
 
 #: Builds a source from its entry in the sources file, by the entry's ``type``.
 SOURCE_TYPES: Dict[str, Callable[[Mapping[str, Any]], WeatherSource]] = {
     "netcdf_collection": load_collection,
+    "era5": load_era5,
+    "envlib": load_envlib,
 }
 
 

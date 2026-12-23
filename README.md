@@ -32,6 +32,15 @@ Sources are declared in a JSON file named by `WEATHER_SOURCES_FILE`; see
 [weather_sources.example.json](weather_sources.example.json). Requests ask for variables from the
 [vocabulary](src/eddie_weather/variables.py), a place (WGS84) and a period `[start, end)` in UTC.
 
+| Source type         | What it reads                                                                                |
+|---------------------|----------------------------------------------------------------------------------------------|
+| `netcdf_collection` | NetCDF files on a regular lat/lon grid held by this instance, e.g. model output.              |
+| `envlib`            | A product on [envlib](https://www.envlib.org/) through its OGC API-EDR, e.g. `wrf-3km-nz`.   |
+| `era5`              | ERA5 hourly single levels from the Copernicus CDS; needs `CDSAPI_URL` and `CDSAPI_KEY`.       |
+
+[examples/antarctica_era5.py](examples/antarctica_era5.py) gives eddie_antarctica's daily ERA5 inputs from
+eddie_weather, for comparison before that plugin switches over.
+
 From a twin in the same instance:
 
 ```python
@@ -66,7 +75,7 @@ From outside the instance:
    pip install --no-deps -e .
    pip install flake8==7.1.0 flake8-docstrings==1.7.0 flake8-annotations==3.1.1 pylint==3.2.6
    ```
-1. Run `pytest tests`, `flake8 src tests` and `pylint src`. GitHub Actions runs the same on every push.
+1. Run `pytest tests`, `flake8 src tests examples` and `pylint src`. GitHub Actions runs the same on every push.
 
 ## Running the EDDIE Weather service (Docker)
 

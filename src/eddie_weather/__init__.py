@@ -26,11 +26,11 @@ as ``weather.<identifier>``), ``tasks`` (Celery tasks) and ``catalog`` (Terria c
 """
 
 from eddie_weather.api import fetch, get
-from eddie_weather.errors import NoSourceError, RequestError, WeatherDataError
+from eddie_weather.errors import NoSourceError, RequestError, SourceUnavailableError, WeatherDataError
 from eddie_weather.request import WeatherRequest
 from eddie_weather.variables import VARIABLES
 
 __version__ = "0.0.1"
 
-__all__ = ["VARIABLES", "NoSourceError", "RequestError", "WeatherDataError", "WeatherRequest", "__version__", "fetch",
-           "get"]
+__all__ = ["VARIABLES", "NoSourceError", "RequestError", "SourceUnavailableError", "WeatherDataError",
+           "WeatherRequest", "__version__", "fetch", "get"]

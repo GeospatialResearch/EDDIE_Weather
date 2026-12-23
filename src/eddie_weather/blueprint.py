@@ -21,10 +21,11 @@ The core app owns ``/``, ``/health-check``, ``/terria-catalog.json`` and ``/wps`
 
 Every route answers errors as JSON ``{"error": "..."}``: 400 for a malformed request, 404 for an unknown source or
 request id, 403 for data whose licence does not allow serving it onward, 413 for a request too large to answer
-directly (send it to ``POST /weather/requests``), and 422 when no source covers the request.
+directly (send it to ``POST /weather/requests``), 422 when no source covers the request, and 503 (with
+``Retry-After`` when known) when a source's upstream service fails or is over its quota.
 """
 from http.client import (ACCEPTED, BAD_REQUEST, FORBIDDEN, NOT_FOUND, OK, REQUEST_ENTITY_TOO_LARGE,
-                         UNPROCESSABLE_ENTITY)
+                         SERVICE_UNAVAILABLE, UNPROCESSABLE_ENTITY)
 import pathlib
 import tempfile
 from types import ModuleType
@@ -35,7 +36,8 @@ import xarray as xr
 
 import eddie_weather
 from eddie_weather import api, output, sources
-from eddie_weather.errors import NoSourceError, RequestError, UnknownSourceError, WeatherDataError
+from eddie_weather.errors import (NoSourceError, RequestError, SourceUnavailableError, UnknownSourceError,
+                                  WeatherDataError)
 from eddie_weather.request import WeatherRequest
 
 blueprint = Blueprint('eddie_weather', __name__)
@@ -46,6 +48,7 @@ ERROR_STATUS: Tuple[Tuple[type, int], ...] = (
     (UnknownSourceError, NOT_FOUND),
     (output.RedistributionError, FORBIDDEN),
     (NoSourceError, UNPROCESSABLE_ENTITY),
+    (SourceUnavailableError, SERVICE_UNAVAILABLE),
 )
 
 
@@ -65,7 +68,10 @@ def weather_error(error: WeatherDataError) -> Tuple[Response, int]:
         ``{"error": message}`` and its status.
     """
     status = next((code for kind, code in ERROR_STATUS if isinstance(error, kind)), BAD_REQUEST)
-    return jsonify(error=str(error)), status
+    response = jsonify(error=str(error))
+    if isinstance(error, SourceUnavailableError) and error.retry_after:
+        response.headers["Retry-After"] = str(int(error.retry_after + 0.5))
+    return response, status
 
 
 @blueprint.route('/weather/status')

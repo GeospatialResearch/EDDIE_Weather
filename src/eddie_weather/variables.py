@@ -71,6 +71,8 @@ VARIABLES: Dict[str, Variable] = {variable.name: variable for variable in [
     Variable("wind_speed", "wind_speed", "m s-1", "mean", "Near-surface wind speed"),
     Variable("wind_direction", "wind_from_direction", "degree", None,
              "Near-surface wind direction, the direction the wind blows from"),
+    Variable("eastward_wind", "eastward_wind", "m s-1", "mean", "Near-surface (10 m) eastward wind component"),
+    Variable("northward_wind", "northward_wind", "m s-1", "mean", "Near-surface (10 m) northward wind component"),
     Variable("surface_pressure", "surface_air_pressure", "hPa", "mean", "Air pressure at the surface"),
     Variable("sea_level_pressure", "air_pressure_at_mean_sea_level", "hPa", "mean", "Air pressure at mean sea level"),
     Variable("shortwave_radiation", "surface_downwelling_shortwave_flux_in_air", "W m-2", "mean",
@@ -81,4 +83,7 @@ VARIABLES: Dict[str, Variable] = {variable.name: variable for variable in [
              "Actual evapotranspiration over the time step (1 kg m-2 is 1 mm of water)"),
     Variable("potential_evapotranspiration", "water_potential_evapotranspiration_amount", "kg m-2", "sum",
              "Potential evapotranspiration over the time step (1 kg m-2 is 1 mm of water)"),
+    Variable("sea_surface_temperature", "sea_surface_temperature", "degC", "mean", "Sea surface temperature"),
+    Variable("land_area_fraction", "land_area_fraction", "1", "mean",
+             "Fraction of the grid cell that is land (a land-sea mask)"),
 ]}

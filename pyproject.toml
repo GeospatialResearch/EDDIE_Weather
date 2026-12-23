@@ -14,12 +14,15 @@ authors = [{ name = "Matthew Wilson", email = "matthew.wilson@canterbury.ac.nz" 
 license = { file = "LICENSE" }
 keywords = ["EDDIE", "Digital Twin", "Geospatial", "Weather"]
 dependencies = [
+    "cdsapi",
     "celery",
     "dask",
     "flask",
     "netCDF4",
     "pandas",
+    "pyproj",
     "pywps",
+    "requests",
     "shapely",
     "xarray",
 ]

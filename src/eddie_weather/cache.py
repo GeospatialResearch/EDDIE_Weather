@@ -23,6 +23,8 @@ the source's grid). A request reads the months it needs and fetches only the mis
 share files and a long series is built once. Paths are computed, not searched, so a lookup is a file check.
 
 Only complete months are stored: a month the source does not yet fully cover is fetched every time, until it does.
+A complete month of preliminary data (after the source's ``final_until``, e.g. ERA5T) is stored as
+``<YYYY-MM>.provisional.nc`` and used until the month becomes final; then it is fetched again and replaced.
 """
 import hashlib
 import json
@@ -124,18 +126,25 @@ class MonthlyCache:
             The month, as far as the source covers it, loaded into memory.
         """
         path = directory / f"{month:%Y-%m}.nc"
+        provisional = directory / f"{month:%Y-%m}.provisional.nc"
         if path.exists():
             return xr.load_dataset(path)
         month_end = month + pd.offsets.MonthBegin(1)
+        final = info.final_until is None or month_end <= info.final_until
+        if not final and provisional.exists():
+            return xr.load_dataset(provisional)
         start, end = max(month, info.time_start), min(month_end, info.coverage_end)
         data = source.fetch(request.with_period(start, end)).load()
         if start == month and end == month_end:
-            _write_atomically(data, path)
+            _write_atomically(data, path if final else provisional)
+            if final and provisional.exists():
+                provisional.unlink()
             manifest = directory / "manifest.json"
             if not manifest.exists():
                 manifest.write_text(json.dumps({"request": {**request.to_dict(), "start": None, "end": None},
                                                 "source": info.to_dict()}, indent=2), encoding="utf-8")
-            log.info("Cached %s month %s at %s", info.id, f"{month:%Y-%m}", path)
+            log.info("Cached %s month %s%s in %s", info.id, f"{month:%Y-%m}", "" if final else " (provisional)",
+                     directory)
         return data
 
 

@@ -83,9 +83,9 @@ Sources register by name in a registry. A later step can open it to other packag
 
 | Source                                    | Coverage                     | Access                                     | Licence                       | Order |
 |-------------------------------------------|------------------------------|--------------------------------------------|-------------------------------|-------|
-| ERA5 / ERA5-Land                          | Global, 1940 to ~5 days ago  | Copernicus CDS API (`cdsapi`), key needed  | Copernicus licence, open      | 1     |
-| envlib `wrf-3km-nz`                       | NZ, hourly, 1980 to mid-2026 | `envlib` package, no key; OGC API-EDR      | CC-BY-4.0                     | 1     |
-| envlib station records                    | Regional councils and FENZ gauges | `envlib` package                      | CC-BY-4.0                     | 2     |
+| ERA5 / ERA5-Land                          | Global, 1940 to ~5 days ago  | Copernicus CDS API (`cdsapi`), key needed  | CC-BY-4.0 (since July 2025)   | 1     |
+| envlib `wrf-3km-nz`                       | NZ, hourly, 1980 to mid-2026 | OGC API-EDR over HTTP, no key              | CC-BY-4.0                     | 1     |
+| envlib station records                    | Regional councils and FENZ gauges | OGC API-EDR over HTTP, no key         | CC-BY-4.0                     | 2     |
 | NetCDF collection (local or object store) | Whatever the files hold      | `xarray` over a declared set of files      | Per collection                | 2     |
 | BARRA-R2 (BoM)                            | Australasia incl. NZ, 0.11°, hourly, 1979 to ~4 months ago | NCI THREDDS (OPeNDAP), no account | CC-BY-4.0          | 3     |
 | BARRA-C2 (BoM)                            | Australia only, 0.04°, hourly, 1979 to ~4 months ago | NCI THREDDS (OPeNDAP), no account | CC-BY-4.0          | 3     |
@@ -101,10 +101,19 @@ envlib findings so far (checked with `envlib` 0.3.0 on 2026-12-23):
   evapotranspiration and terrain.
 * Data is stored as cfdb files on object storage and read lazily in chunks, so a point or catchment extract only
   downloads the chunks it needs.
-* Results are cfdb objects, so the adapter converts them to xarray and carries over the grid mapping.
-* On Windows, reading the local catalogue cache needs `portalocker[win32]` (pywin32). Linux and Docker are
-  unaffected.
-* The package is at version 0.3, so pin it, and keep all envlib calls inside the one adapter.
+* **The adapter uses envlib's HTTP API, not its Python package.** The `envlib` and `cfdb` packages need numpy 2, while
+  the EDDIE core pins numpy 1.26 (through pyarrow, rasterio and geopandas), so they cannot share an environment. The
+  OGC API-EDR at `https://api.envlib.xyz` serves the same data: one collection per variable and product version,
+  position queries (CSV) for points, and cube queries (CoverageJSON on the native grid) for areas. This also avoids
+  the Windows `portalocker[win32]` dependency and the pre-1.0 package API.
+* The adapter reads the grid's axes and CRS from the product's time-invariant `altitude` collection, and maps an area
+  to the cells whose polygons it overlaps in the grid's own projection, so a Lambert grid needs no regridding.
+* Published service limits (`GET /`, checked 2026-12-23): at most 2,000,000 values and 100 MB decoded per request, a
+  30 s deadline, and quotas of 2 GB an hour and 10 GB a day of decoded bytes per client. Over a limit the API answers
+  413; over a quota, 429 with `Retry-After`. The adapter splits a query in halves on 413, waits out a short
+  `Retry-After`, and otherwise fails at once with a "source unavailable" error (503 from the service).
+* `wrf-3km-nz` is stored in chunks of 840 hours by 24 × 24 cells, so a one-day query decodes as much as a whole month.
+  Caching whole months therefore costs envlib's quota almost nothing extra.
 
 BARRA2 findings (checked over NCI THREDDS on 2026-12-23):
 
@@ -151,9 +160,12 @@ available to anyone through the same catalogue. eddie_weather supports this in t
   requests therefore share files, and a long series is built once.
 * **The cache index** is, for now, the file path itself: `<root>/<source>/<version>/<key>/<YYYY-MM>.nc`, where the
   key is a hash of the variables and the snapped geometry, with a `manifest.json` in each key directory. Only
-  complete months are stored, and every file is written atomically. A PostGIS table (`weather_cache`: source,
-  dataset version, variables, bbox geometry, month, file path, retrieved time and licence) will come later. It would
-  let a smaller area reuse a larger cached extract and answer "do we already hold this?" without listing directories.
+  complete months are stored, and every file is written atomically. A month a source may still revise (ERA5T, the
+  ERA5 of the last two to three months, declared through `SourceInfo.final_until`) is stored as
+  `<YYYY-MM>.provisional.nc`, reused meanwhile, and fetched again once the source declares it final.
+* **A PostGIS cache index** (`weather_cache`: source, dataset version, variables, bbox geometry, month, file path,
+  retrieved time and licence) will come later. It would let a smaller area reuse a larger cached extract and answer
+  "do we already hold this?" without listing directories.
 * **Spatial extent:** each source rounds a bbox out to its own grid before caching, so small shifts in a catchment
   reuse the same extract.
 * **Core's WPS result cache:** milestone 1 does not use it. Raw extracts rely on the module's own monthly cache,
@@ -213,6 +225,8 @@ Periods are half-open: `end` is the first moment not included, so the example ab
 * PyWPS processes at `/wps`: `weather.fetch`, `weather.idf` and `weather.design_storm`. These match how twins'
   front ends already call EDDIE, and they can use the core's result cache (section 5).
 * Every response carries the attribution of the data it contains.
+* When an upstream source is out of quota or down, the service answers 503 with `Retry-After` where the source gave
+  one, rather than holding the request open.
 * Access control and quotas are a pluggable layer in front of these routes, and are off by default. A deployment that
   serves other teams turns them on. Section 10 explains why.
 
@@ -221,12 +235,21 @@ callers would see one style.
 
 ## 8. Migration
 
+Migration means replicating each twin's data step here and comparing it with the original. The twins' repositories are
+not edited from this one; each switches over only after that testing, as its team decides.
+
 **eddie_antarctica:**
 
-* Replace `era5.sic_data_from_era5.download_era5` with `ew.get(..., source="era5")`. The daily means and 1° regridding
-  stay in the plugin.
-* The CDS key moves to eddie_weather's `api_keys.env`.
-* Add `eddie_weather` to its dependencies, and install both plugins in one image.
+* [examples/antarctica_era5.py](../examples/antarctica_era5.py) replicates `era5.sic_data_from_era5.daily_era5` with
+  `ew.get(..., source="era5")`. The daily means and 1° regridding (`era5_to_1deg`, copied unchanged) stay with the
+  model. `tests/test_antarctica_replica.py` checks it against the original computation on CDS's own files, including
+  the full 50 × 360 model grid.
+* One difference needs the eddie_antarctica team's decision. eddie_antarctica sums precipitation over a UTC day by
+  CDS's time stamps, which mark the end of each hour, so its day runs from 23:00 to 23:00. eddie_weather labels hours
+  by their start. The replica reproduces the original by default (`legacy_accumulation=True`); `False` gives
+  00:00 to 24:00 days.
+* When they switch: the CDS key moves to eddie_weather's `api_keys.env`, `eddie_weather` joins its dependencies, and
+  both plugins are installed in one image.
 
 **eddie_floodresilience (coordinate with the v5 port branch `39-wp5a-port-fredt-to-the-v5-core`):**
 
@@ -243,7 +266,12 @@ callers would see one style.
    * projected grids in the NetCDF collection source, such as the WRF Lambert grid (regular lat/lon only for now);
    * Docker wiring for the sources file (`WEATHER_SOURCES_FILE`) and the data mounts it points at;
    * the access control and quota layer.
-2. **ERA5 and envlib sources:** migrate eddie_antarctica.
+2. **ERA5 and envlib sources (in progress):**
+   * `era5`: CDS single levels, with ERA5T held as provisional months. Tested against a fake CDS; a live run needs a
+     CDS key.
+   * `envlib`: any envlib product over its EDR API, with `wrf-3km-nz` mapped to the vocabulary. Tested against a fake
+     EDR server and live for points and small areas.
+   * The eddie_antarctica replica (section 8), awaiting a live comparison with that plugin's own output.
 3. **IDF, areal statistics and design storms:** migrate the eddie_floodresilience rainfall pipeline.
 4. **BARRA2:** then the Wflow forcing migration.
 5. **Forecast sources (AIFS),** the publishing helper, and the EDR-style API.
@@ -265,11 +293,12 @@ Decided (December 2026):
    * The service exists to support our own downstream services, with quotas.
    * Other groups can install this repository and run their own service.
    * So access control and quotas are pluggable and off by default.
+6. **envlib rate limits:** published by the API (section 4.2). Our deployment's quotas must sit within them, since
+   all its envlib traffic shares one client's quota.
 
 Open:
 
-1. **envlib publishing of our WRF output:** not started yet. It needs coordinating with the envlib team, and we will
-   come back to it.
-2. **envlib rate limits:** unknown, though reported to be much improved. Ask the envlib team, or measure them in
-   milestone 2.
-3. **Quotas for our own deployment:** who gets them, and what limits apply.
+1. **envlib publishing of our WRF output:** it needs coordinating with the envlib team. `wrf-3km-nz` (owner `uc`,
+   1980 to June 2026) may already be the hindcast we hold locally; confirm before publishing anything.
+2. **Quotas for our own deployment:** who gets them, and what limits apply.
+3. **eddie_antarctica's precipitation day:** keep 23:00 to 23:00 UTC, or move to 00:00 to 24:00 (section 8).

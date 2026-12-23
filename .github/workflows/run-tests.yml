@@ -18,7 +18,7 @@ jobs:
           python -m pip install --only-binary=:all: flake8==7.1.0 flake8-docstrings==1.7.0 flake8-annotations==3.1.1
       - name: Run lint with flake8
         run: |
-          flake8 src tests
+          flake8 src tests examples
 
   linting-pylint:
     name: Lint Python with pylint

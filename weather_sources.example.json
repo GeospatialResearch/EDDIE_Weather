@@ -1,5 +1,5 @@
 {
-  "preference": ["local-model"],
+  "preference": ["local-model", "envlib:wrf-3km-nz", "era5"],
   "sources": [
     {
       "type": "netcdf_collection",
@@ -19,6 +19,15 @@
         "precipitation": {"name": "pr", "scale": 3600},
         "temperature": {"name": "tas", "offset": -273.15}
       }
+    },
+    {
+      "type": "envlib",
+      "id": "envlib:wrf-3km-nz",
+      "product_code": "wrf-3km-nz"
+    },
+    {
+      "type": "era5",
+      "id": "era5"
     }
   ]
 }

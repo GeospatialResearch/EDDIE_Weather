@@ -19,43 +19,24 @@ A source over a declared set of NetCDF files: model output on local disk, on a n
 
 The files are opened lazily as one dataset (``xarray.open_mfdataset``), so an extract reads only the chunks it needs.
 This version handles regular latitude/longitude grids (1-D ``lat`` and ``lon`` coordinates); projected grids such as
-WRF's native Lambert conformal grid come later.
+WRF's native Lambert conformal grid are read through envlib (``sources.envlib``) or come later.
 """
-from dataclasses import dataclass
 import glob
 import threading
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
-from shapely.geometry import box
-from shapely.geometry.base import BaseGeometry
 import xarray as xr
 
 from eddie_weather.errors import RequestError
 from eddie_weather.request import WeatherRequest
-from eddie_weather.sources.base import BaseSource, SourceInfo, to_source_longitudes
+from eddie_weather.sources.base import (BaseSource, CollectionVariable, SourceInfo, collection_variable,
+                                        to_source_longitudes, to_vocabulary)
+from eddie_weather.sources.grid import select_cells, snap_to_cells, step
 from eddie_weather.variables import VARIABLES
 
-
-@dataclass(frozen=True)
-class CollectionVariable:
-    """
-    How one vocabulary variable is read from the files: ``value = file_value * scale + offset``.
-
-    Attributes
-    ----------
-    name : str
-        The variable's name in the files, e.g. ``pr``.
-    scale : float
-        Multiplies the file value, e.g. 3600 for an hourly mean flux in kg m-2 s-1 to mm per hour.
-    offset : float
-        Then added, e.g. -273.15 for kelvin to degrees Celsius.
-    """
-
-    name: str
-    scale: float = 1.0
-    offset: float = 0.0
+__all__ = ["CollectionVariable", "NetcdfCollection", "load_collection"]
 
 
 class NetcdfCollection(BaseSource):  # pylint: disable=too-many-instance-attributes
@@ -110,7 +91,7 @@ class NetcdfCollection(BaseSource):  # pylint: disable=too-many-instance-attribu
             raise RequestError(f"Collection {id!r} maps unknown variable(s) {unknown}")
         self._id = id
         self._paths = paths
-        self._variables = {name: _collection_variable(spec) for name, spec in variables.items()}
+        self._variables = {name: collection_variable(spec) for name, spec in variables.items()}
         self._meta = {"title": title, "frequency": frequency, "license": license, "attribution": attribution,
                       "version": version, "redistribution": redistribution, "time_label": time_label}
         self._coords = {"lat": lat, "lon": lon, "time": time}
@@ -143,7 +124,7 @@ class NetcdfCollection(BaseSource):  # pylint: disable=too-many-instance-attribu
         if self._info is None:
             dataset = self._open()
             lat, lon = dataset[self._coords["lat"]].values, dataset[self._coords["lon"]].values
-            half_lat, half_lon = abs(_step(lat)) / 2, abs(_step(lon)) / 2
+            half_lat, half_lon = abs(step(lat)) / 2, abs(step(lon)) / 2
             times = pd.DatetimeIndex(dataset[self._coords["time"]].values)
             self._info = SourceInfo(
                 id=self._id, variables=tuple(self._variables),
@@ -169,12 +150,7 @@ class NetcdfCollection(BaseSource):  # pylint: disable=too-many-instance-attribu
         if request.is_points:
             return request
         lat, lon = self._grid()
-        geometry = to_source_longitudes(request.where, self.describe().bbox)
-        lat_edges = _covering_edges(lat, *geometry.bounds[1::2])
-        lon_edges = _covering_edges(lon, *geometry.bounds[0::2])
-        snapped = box(lon_edges[0], lat_edges[0], lon_edges[1], lat_edges[1])
-        return WeatherRequest(request.variables, snapped, request.start, request.end, request.frequency,
-                              request.source)
+        return snap_to_cells(request, to_source_longitudes(request.where, self.describe().bbox), lat, lon)
 
     def fetch(self, request: WeatherRequest) -> xr.Dataset:
         """
@@ -204,61 +180,9 @@ class NetcdfCollection(BaseSource):  # pylint: disable=too-many-instance-attribu
         times = dataset[names["time"]].values
         in_period = (times >= request.start.to_datetime64()) & (times < request.end.to_datetime64())
         dataset = dataset.isel({names["time"]: np.flatnonzero(in_period)})
-        geometry = to_source_longitudes(request.where, info.bbox)
-        if request.is_points:
-            dataset = self._select_points(dataset, geometry, request.points)
-        else:
-            lat, lon = self._grid()
-            dataset = dataset.isel({names["lat"]: _overlapping(lat, *geometry.bounds[1::2]),
-                                    names["lon"]: _overlapping(lon, *geometry.bounds[0::2])})
-        dataset = dataset.rename({names["lat"]: "lat", names["lon"]: "lon", names["time"]: "time"})
-        result = xr.Dataset(attrs=info.global_attrs())
-        for name in request.variables:
-            spec = self._variables[name]
-            values = dataset[spec.name] * spec.scale + spec.offset if (spec.scale, spec.offset) != (1, 0) \
-                else dataset[spec.name]
-            result[name] = values.assign_attrs(VARIABLES[name].attrs())
-        return result
-
-    def _select_points(self, dataset: xr.Dataset, geometry: BaseGeometry,
-                       points: List[Tuple[float, float]]) -> xr.Dataset:
-        """
-        Select the cell nearest each point, refusing points off the grid.
-
-        Parameters
-        ----------
-        dataset : xr.Dataset
-            The collection, already cut to the variables and period.
-        geometry : BaseGeometry
-            The requested points, in the source's longitudes.
-        points : List[Tuple[float, float]]
-            The requested points as asked for, for ``requested_lon`` and ``requested_lat``.
-
-        Returns
-        -------
-        xr.Dataset
-            One cell per point along a ``point`` dimension.
-
-        Raises
-        ------
-        RequestError
-            If a point is more than one grid cell from any cell centre.
-        """
-        names = self._coords
-        lat, lon = self._grid()
-        shifted = [(point.x, point.y) for point in getattr(geometry, "geoms", [geometry])]
-        lons = np.array([x for x, _ in shifted])
-        lats = np.array([y for _, y in shifted])
-        lon_index = np.abs(lon[None, :] - lons[:, None]).argmin(axis=1)
-        lat_index = np.abs(lat[None, :] - lats[:, None]).argmin(axis=1)
-        too_far = (np.abs(lon[lon_index] - lons) > abs(_step(lon))) | (np.abs(lat[lat_index] - lats) > abs(_step(lat)))
-        if too_far.any():
-            off_grid = [points[index] for index in np.flatnonzero(too_far)]
-            raise RequestError(f"Point(s) {off_grid} are off the grid of source {self._id!r}")
-        selected = dataset.isel({names["lat"]: xr.DataArray(lat_index, dims="point"),
-                                 names["lon"]: xr.DataArray(lon_index, dims="point")})
-        return selected.assign_coords(requested_lon=("point", [x for x, _ in points]),
-                                      requested_lat=("point", [y for _, y in points]))
+        dataset = select_cells(dataset, request, to_source_longitudes(request.where, info.bbox), names, self._id)
+        dataset = dataset.rename({names["time"]: "time"})
+        return to_vocabulary(dataset, request.variables, self._variables, info)
 
     def _open(self) -> xr.Dataset:
         """
@@ -294,100 +218,6 @@ class NetcdfCollection(BaseSource):  # pylint: disable=too-many-instance-attribu
         """
         dataset = self._open()
         return dataset[self._coords["lat"]].values, dataset[self._coords["lon"]].values
-
-
-def _collection_variable(spec: Union[str, Mapping[str, Any], CollectionVariable]) -> CollectionVariable:
-    """
-    Read one variable mapping.
-
-    Parameters
-    ----------
-    spec : Union[str, Mapping[str, Any], CollectionVariable]
-        A file variable name, a ``{"name", "scale", "offset"}`` mapping, or a ``CollectionVariable``.
-
-    Returns
-    -------
-    CollectionVariable
-        The mapping.
-    """
-    if isinstance(spec, CollectionVariable):
-        return spec
-    if isinstance(spec, str):
-        return CollectionVariable(spec)
-    return CollectionVariable(**dict(spec))
-
-
-def _step(coordinate: np.ndarray) -> float:
-    """
-    Return a regular coordinate's step, negative if it descends.
-
-    Parameters
-    ----------
-    coordinate : np.ndarray
-        Cell centres.
-
-    Returns
-    -------
-    float
-        The step between neighbouring centres.
-
-    Raises
-    ------
-    RequestError
-        If there are fewer than two centres.
-    """
-    if coordinate.size < 2:
-        raise RequestError("A grid needs at least two cells along each axis")
-    return float(coordinate[1] - coordinate[0])
-
-
-def _overlapping(centres: np.ndarray, low: float, high: float) -> np.ndarray:
-    """
-    Return the indices of the cells overlapping ``[low, high]``.
-
-    Parameters
-    ----------
-    centres : np.ndarray
-        Cell centres, ascending or descending.
-    low : float
-        The lower bound.
-    high : float
-        The upper bound.
-
-    Returns
-    -------
-    np.ndarray
-        Indices, in file order.
-    """
-    half = abs(_step(centres)) / 2
-    # A cell that only touches the bound, within rounding, does not overlap it: a snapped box keeps its own cells.
-    tolerance = half * 1e-6
-    return np.flatnonzero((centres + half > low + tolerance) & (centres - half < high - tolerance))
-
-
-def _covering_edges(centres: np.ndarray, low: float, high: float) -> Tuple[float, float]:
-    """
-    Return the outer edges of the cells overlapping ``[low, high]``.
-
-    Parameters
-    ----------
-    centres : np.ndarray
-        Cell centres.
-    low : float
-        The lower bound.
-    high : float
-        The upper bound.
-
-    Returns
-    -------
-    Tuple[float, float]
-        The low and high edges; ``(low, high)`` itself if no cell overlaps.
-    """
-    selected = centres[_overlapping(centres, low, high)]
-    if selected.size == 0:
-        return low, high
-    half = abs(_step(centres)) / 2
-    return float(selected.min() - half), float(selected.max() + half)
 
 
 def load_collection(spec: Mapping[str, Any]) -> NetcdfCollection:

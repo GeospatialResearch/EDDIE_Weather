@@ -42,3 +42,21 @@ class UnknownSourceError(WeatherDataError, KeyError):
 
 class NoSourceError(WeatherDataError):
     """No registered source covers the whole request: its variables, place and period."""
+
+
+class SourceUnavailableError(WeatherDataError):
+    """A source's upstream service failed, refused the request, or is over its quota: try again later."""
+
+    def __init__(self, message: str, retry_after: float = 0.0) -> None:
+        """
+        Create the error.
+
+        Parameters
+        ----------
+        message : str
+            What went wrong.
+        retry_after : float
+            Seconds after which a retry may succeed, if the upstream service said; 0 if unknown.
+        """
+        super().__init__(message)
+        self.retry_after = retry_after

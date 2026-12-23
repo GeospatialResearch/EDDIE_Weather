@@ -17,7 +17,7 @@
 """The interface every weather data source implements, and a base class giving the parts most sources share."""
 import abc
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Dict, Iterable, Mapping, Optional, Protocol, Tuple, Union, runtime_checkable
 
 import pandas as pd
 from pandas.tseries.frequencies import to_offset
@@ -27,6 +27,79 @@ from shapely.geometry.base import BaseGeometry
 import xarray as xr
 
 from eddie_weather.request import WeatherRequest
+from eddie_weather.variables import VARIABLES
+
+
+@dataclass(frozen=True)
+class CollectionVariable:
+    """
+    How one vocabulary variable is read from a source: ``value = source_value * scale + offset``.
+
+    Attributes
+    ----------
+    name : str
+        The variable's name in the source, e.g. ``pr``.
+    scale : float
+        Multiplies the source value, e.g. 3600 for an hourly mean flux in kg m-2 s-1 to mm per hour.
+    offset : float
+        Then added, e.g. -273.15 for kelvin to degrees Celsius.
+    """
+
+    name: str
+    scale: float = 1.0
+    offset: float = 0.0
+
+
+def collection_variable(spec: Union[str, Mapping[str, Any], CollectionVariable]) -> CollectionVariable:
+    """
+    Read one variable mapping.
+
+    Parameters
+    ----------
+    spec : Union[str, Mapping[str, Any], CollectionVariable]
+        A source variable name, a ``{"name", "scale", "offset"}`` mapping, or a ``CollectionVariable``.
+
+    Returns
+    -------
+    CollectionVariable
+        The mapping.
+    """
+    if isinstance(spec, CollectionVariable):
+        return spec
+    if isinstance(spec, str):
+        return CollectionVariable(spec)
+    return CollectionVariable(**dict(spec))
+
+
+def to_vocabulary(dataset: xr.Dataset, variables: Iterable[str], mapping: Mapping[str, CollectionVariable],
+                  info: "SourceInfo") -> xr.Dataset:
+    """
+    Return a source's data under the vocabulary's names, units and attributes, with the source's provenance.
+
+    Parameters
+    ----------
+    dataset : xr.Dataset
+        The data, under the source's own variable names.
+    variables : Iterable[str]
+        The vocabulary names wanted.
+    mapping : Mapping[str, CollectionVariable]
+        For each vocabulary name, the source variable and its conversion.
+    info : SourceInfo
+        The source's description, for the provenance attributes.
+
+    Returns
+    -------
+    xr.Dataset
+        The converted data.
+    """
+    result = xr.Dataset(attrs=info.global_attrs())
+    for name in variables:
+        spec = mapping[name]
+        values = dataset[spec.name]
+        if (spec.scale, spec.offset) != (1, 0):
+            values = values * spec.scale + spec.offset
+        result[name] = values.assign_attrs(VARIABLES[name].attrs())
+    return result
 
 
 @dataclass(frozen=True)
@@ -61,6 +134,9 @@ class SourceInfo:  # pylint: disable=too-many-instance-attributes  # a plain rec
         Whether the licence allows serving the data onward to callers outside this instance.
     time_label : str
         What a time stamp marks for an interval value: ``start``, ``middle`` or ``end`` of its time step.
+    final_until : Optional[pd.Timestamp]
+        Data before this time is final; later data is preliminary and may still be revised (e.g. ERA5T, replaced by
+        ERA5 about three months on). None if the source never revises what it has published.
     """
 
     id: str
@@ -75,6 +151,7 @@ class SourceInfo:  # pylint: disable=too-many-instance-attributes  # a plain rec
     version: str = "1"
     redistribution: bool = True
     time_label: str = "start"
+    final_until: Optional[pd.Timestamp] = None
 
     @property
     def time_step(self) -> pd.DateOffset:
@@ -112,7 +189,8 @@ class SourceInfo:  # pylint: disable=too-many-instance-attributes  # a plain rec
         return {"id": self.id, "title": self.title, "variables": list(self.variables), "frequency": self.frequency,
                 "bbox": list(self.bbox), "time_start": self.time_start.isoformat(),
                 "time_end": self.time_end.isoformat(), "license": self.license, "attribution": self.attribution,
-                "version": self.version, "redistribution": self.redistribution, "time_label": self.time_label}
+                "version": self.version, "redistribution": self.redistribution, "time_label": self.time_label,
+                "final_until": None if self.final_until is None else self.final_until.isoformat()}
 
     def global_attrs(self) -> Dict[str, str]:
         """
