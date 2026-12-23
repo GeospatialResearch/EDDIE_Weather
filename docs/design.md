@@ -112,9 +112,9 @@ envlib findings so far (checked with `envlib` 0.3.0 on 2026-12-23):
   port branch's versions instead (numpy 2, with `envlib` and `cfdb` installed), and the core passes its tests on them.
   It installs the core with `--no-deps`, so the core's pins do not bind it. It returns to the core's pins once the core
   adopts these versions upstream
-  ([Digital-Twins#528](https://github.com/GeospatialResearch/Digital-Twins/issues/528)); until then an instance running this plugin next to a twin still on the old pins
-  needs that twin upgraded first. The envlib package is now available for what the EDR API does not cover, such as
-  station records and publishing.
+  ([Digital-Twins#528](https://github.com/GeospatialResearch/Digital-Twins/issues/528)). Until then, an instance
+  running this plugin next to a twin still on the old pins needs that twin upgraded first. The envlib package is now
+  available for what the EDR API does not cover, such as station records and publishing.
 * The adapter reads the grid's axes and CRS from the product's time-invariant `altitude` collection, and maps an area
   to the cells whose polygons it overlaps in the grid's own projection, so a Lambert grid needs no regridding.
 * Published service limits (`GET /`, checked 2026-12-23): at most 2,000,000 values and 100 MB decoded per request, a
