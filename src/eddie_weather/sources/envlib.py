@@ -44,7 +44,6 @@ import shapely
 from shapely import affinity
 from shapely.geometry import box
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import transform
 import xarray as xr
 
 from eddie_weather.errors import RequestError, SourceUnavailableError, WeatherDataError
@@ -228,7 +227,7 @@ class EnvlibGrid:
         BaseGeometry
             The geometry in the grid's CRS.
         """
-        return transform(self._forward.transform, geometry)
+        return shapely.transform(geometry, lambda xy: np.column_stack(self._forward.transform(xy[:, 0], xy[:, 1])))
 
     def to_lonlat(self, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """

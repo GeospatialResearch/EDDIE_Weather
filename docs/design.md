@@ -102,14 +102,18 @@ envlib findings so far (checked with `envlib` 0.3.0 on 2026-12-23):
   evapotranspiration and terrain.
 * Data is stored as cfdb files on object storage and read lazily in chunks, so a point or catchment extract only
   downloads the chunks it needs.
-* **The adapter uses envlib's HTTP API, not its Python package.** The `envlib` and `cfdb` packages need numpy 2, while
-  the EDDIE core pins numpy 1.26 (through pyarrow, rasterio and geopandas), so they cannot share an environment. The
-  OGC API-EDR at `https://api.envlib.xyz` serves the same data: one collection per variable and product version,
-  position queries (CSV) for points, and cube queries (CoverageJSON on the native grid) for areas. This also avoids
-  the Windows `portalocker[win32]` dependency and the pre-1.0 package API. The numpy 1.26 ceiling comes from the
-  pinned pyarrow 14, rasterio 1.3, GDAL 3.7 and fiona, not from EDDIE code: the eddie_floodresilience v5 port branch
-  has moved to versions that support numpy 2, and the core and this plugin pass their tests on them. Once the core
-  follows, the package becomes an option again.
+* **The adapter uses envlib's HTTP API.** It was written when the `envlib` and `cfdb` packages (which need numpy 2)
+  could not share an environment with the EDDIE core's pins, which hold numpy at 1.26. The OGC API-EDR at
+  `https://api.envlib.xyz` serves the same data: one collection per variable and product version, position queries
+  (CSV) for points, and cube queries (CoverageJSON on the native grid) for areas. It needs no local catalogue cache
+  and keeps the pre-1.0 package API out of the read path.
+* **numpy 2 and the envlib package.** The numpy 1.26 ceiling comes from the core's pinned pyarrow 14, rasterio 1.3.8,
+  GDAL 3.7 and fiona, not from EDDIE code. This plugin's `environment.yml` therefore takes the eddie_floodresilience v5
+  port branch's versions instead (numpy 2, with `envlib` and `cfdb` installed), and the core passes its tests on them.
+  It installs the core with `--no-deps`, so the core's pins do not bind it. It returns to the core's pins once the core
+  adopts these versions upstream; until then an instance running this plugin next to a twin still on the old pins
+  needs that twin upgraded first. The envlib package is now available for what the EDR API does not cover, such as
+  station records and publishing.
 * The adapter reads the grid's axes and CRS from the product's time-invariant `altitude` collection, and maps an area
   to the cells whose polygons it overlaps in the grid's own projection, so a Lambert grid needs no regridding.
 * Published service limits (`GET /`, checked 2026-12-23): at most 2,000,000 values and 100 MB decoded per request, a

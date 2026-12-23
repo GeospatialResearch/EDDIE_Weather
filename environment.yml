@@ -15,13 +15,19 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 # YML file for setting up the EDDIE Weather Python environment.
-# The EDDIE core's pins (lib/eddie/environment.yml) plus what this module adds; keep the shared pins in step with it.
+#
+# The EDDIE core's packages (lib/eddie/environment.yml) plus what this module adds. The core at v5.0.0-rc1 pins
+# geopandas 0.14.4, lxml 4.9.3, psycopg2 2.9.7, pyarrow 14.0.1 and rasterio 1.3.8, which hold numpy below 2. This file
+# instead takes the versions of the eddie_floodresilience v5 port branch (39-wp5a-port-fredt-to-the-v5-core), which
+# support numpy 2, so the envlib package can be installed. The core passes its tests on them. Return to the core's pins
+# once it adopts these versions upstream (see docs/design.md, section 4.2).
 
 name: eddie_weather
 channels:
   - conda-forge
+  - nodefaults
 dependencies:
-  # EDDIE core (lib/eddie/environment.yml at v5.0.0-rc1)
+  # EDDIE core, at the eddie_floodresilience port branch's versions where they differ from lib/eddie/environment.yml
   - aiohttp==3.13.3
   - botocore==1.42.70
   - celery==5.5.3
@@ -31,28 +37,41 @@ dependencies:
   - flask-swagger-ui==5.21.0
   - geoalchemy2==0.18.4
   - geoapis==0.3.2
-  - geopandas==0.14.4
+  - geopandas==1.2.0
   - gevent==25.9.1
-  - lxml==4.9.3
+  - lxml==6.1.3
+  # pandas 2.3.3 predates numpy 2.5, whose deprecation of unit-less timedeltas it trips on every pd.Timedelta
+  - numpy>=2.1,<2.5
   - pandas==2.3.3
   - pip==26.0.1
-  - psycopg2==2.9.7
-  - pyarrow==14.0.1
+  - psycopg2==2.9.13
+  - pyarrow==25.0.0
   - pytest==9.0.2
   - python>=3.11
   - python-dotenv==1.2.2
-  - rasterio==1.3.8
+  - rasterio==1.4.4
   - redis-py==7.3.0
   - requests==2.34.2
   - scrapy==2.11.1
   - sqlalchemy==2.0.48
+  # scrapy 2.11.1 imports w3lib.url._safe_chars, which w3lib removed in 2.5.0, so a newer w3lib breaks `import scrapy`
+  - w3lib==2.4.1
   # EDDIE Weather: gridded weather data
   - cdsapi==0.7.7  # ERA5 from the Copernicus Climate Data Store
   - dask-core==2026.8.0  # lazy multi-file reads (xarray.open_mfdataset); same pin as eddie_antarctica
-  - netCDF4
-  - xarray
+  - netCDF4==1.7.4
+  - xarray==2026.9.0
+  # envlib's compiled dependencies, from conda-forge rather than pip
+  - lz4
+  - msgspec
+  - zstandard
   - pip:
       - gunicorn==25.1.0
       - git+https://github.com/GeospatialResearch/OWSLib.git
       - pywps==4.7.0 # pywps is available in conda but our fork of OWSLib is required for bounding boxes
+      # envlib's Python package (needs numpy 2); not on conda-forge. Its local catalogue cache locks files with
+      # portalocker, which needs pywin32 on Windows.
+      - envlib==0.3.0
+      - cfdb==0.12.2
+      - portalocker[win32]; sys_platform == "win32"
 prefix:
