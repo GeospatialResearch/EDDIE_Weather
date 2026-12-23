@@ -20,7 +20,8 @@
 # geopandas 0.14.4, lxml 4.9.3, psycopg2 2.9.7, pyarrow 14.0.1 and rasterio 1.3.8, which hold numpy below 2. This file
 # instead takes the versions of the eddie_floodresilience v5 port branch (39-wp5a-port-fredt-to-the-v5-core), which
 # support numpy 2, so the envlib package can be installed. The core passes its tests on them. Return to the core's pins
-# once it adopts these versions upstream (see docs/design.md, section 4.2).
+# once it adopts these versions upstream: https://github.com/GeospatialResearch/Digital-Twins/issues/528
+# (see also docs/design.md, section 4.2).
 
 name: eddie_weather
 channels:
